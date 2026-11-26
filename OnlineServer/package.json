@@ -1,0 +1,17 @@
+{
+  "name": "bcard-friend-relay",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Temporary two-player B-CARD friend match relay",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test server.test.js bridge.test.js",
+    "preview": "node preview.js"
+  },
+  "dependencies": {
+    "ws": "8.23.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
