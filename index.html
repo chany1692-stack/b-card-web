@@ -9,18 +9,78 @@
   <link rel="apple-touch-icon" href="icon-192.png">
   <title>B-CARD</title>
   <style>
-    html,body { margin:0; width:100%; height:100%; background:#181818; color:#eee; font:16px sans-serif; }
-    main { height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+    * { box-sizing:border-box; }
+    html,body { margin:0; width:100%; min-height:100%; background:#121212; color:#f2f2f2; font:16px system-ui,sans-serif; }
+    main { height:100dvh; display:flex; align-items:center; justify-content:center; }
     canvas { width:min(100vw,75vh); height:min(100vh,133.333vw); background:#181818; touch-action:none; }
-    #status { position:absolute; bottom:1rem; text-align:center; pointer-events:none; }
-    #install { position:absolute; top:1rem; right:1rem; padding:.6rem; }
+    #welcome { position:fixed; inset:0; z-index:2; display:flex; align-items:center; justify-content:center; overflow:auto; padding:24px; background:radial-gradient(ellipse at 50% 5%,#353535,#121212 65%); }
+    #welcome[hidden] { display:none; }
+    .card { width:min(100%,420px); padding:38px 32px; border:1px solid #525252; border-radius:24px; background:#202020; box-shadow:0 24px 70px #0008; }
+    .brand { font-size:14px; letter-spacing:.25em; color:#aaa; }
+    h1 { margin:12px 0 8px; font-size:32px; letter-spacing:-.04em; }
+    .desc,.help { color:#aaa; font-size:14px; line-height:1.6; }
+    label { display:block; margin:18px 0 7px; font-size:13px; color:#ddd; }
+    input { display:block; width:100%; height:48px; padding:0 14px; border:1px solid #555; border-radius:10px; color:#fff; background:#151515; font:inherit; }
+    input:focus { outline:2px solid #ddd; outline-offset:2px; }
+    button { width:100%; min-height:48px; margin-top:16px; border:1px solid #eee; border-radius:10px; background:#eee; color:#151515; font:600 15px system-ui,sans-serif; cursor:pointer; }
+    button.secondary { background:transparent; color:#eee; margin-top:10px; }
+    button:disabled { opacity:.5; cursor:wait; }
+    #message { min-height:22px; margin:14px 0 0; color:#ddd; font-size:13px; line-height:1.5; }
+    .progress { height:4px; background:#484848; border-radius:4px; overflow:hidden; margin-top:18px; }
+    .progress span { display:block; width:0; height:100%; background:#eee; transition:width .2s; }
+    #status { margin:8px 0 0; color:#aaa; font-size:12px; }
+    @media(max-width:480px) { .card { padding:28px 22px; } }
   </style>
 </head>
 <body>
-<main><canvas id="unity-canvas" tabindex="-1"></canvas><p id="status">게임을 불러오는 중입니다…</p></main>
+<main><canvas id="unity-canvas" tabindex="-1"></canvas></main>
+<section id="welcome" aria-label="B-CARD 접속">
+  <div class="card">
+    <div class="brand">B-CARD</div><h1>다시 만나서 반가워요</h1>
+    <p class="desc">로그인하고 나만의 덱으로 대전을 시작하세요.</p>
+    <form id="login-form">
+      <label for="username">사용자 이름</label><input id="username" autocomplete="username" required>
+      <label for="password">비밀번호</label><input id="password" type="password" autocomplete="current-password" required>
+      <button id="login" type="submit">로그인</button>
+    </form>
+    <button id="guest" class="secondary" type="button">기존 상태로 시작</button>
+    <p class="help">이전 로그인 상태가 있으면 복원하며, 없으면 게스트로 시작합니다. 계정 연결은 게임 안의 설정에서 할 수 있습니다. 게임 데이터는 현재 기기에 저장됩니다.</p>
+    <p id="message" role="status" aria-live="polite"></p>
+    <div class="progress" role="progressbar" aria-label="게임 로딩" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="progress-fill"></span></div>
+    <p id="status">게임을 불러오는 중입니다…</p>
+  </div>
+</section>
 <script src="online-config.js"></script>
 <script>
   const status = document.querySelector('#status');
+  const welcome = document.querySelector('#welcome'), form = document.querySelector('#login-form');
+  const login = document.querySelector('#login'), guest = document.querySelector('#guest');
+  const username = document.querySelector('#username'), password = document.querySelector('#password');
+  const message = document.querySelector('#message'), progressBar = document.querySelector('.progress');
+  let pending = null, gameReady = false, failed = false;
+  function enterGame() { password.value = ''; pending = null; welcome.hidden = true; document.querySelector('#unity-canvas').focus(); }
+  function waiting() { login.disabled = !!pending; guest.disabled = !!pending; }
+  window.bcardTryLogin = () => {
+    if (!pending || !gameReady || failed) return;
+    if (pending === 'guest') { enterGame(); return; }
+    if (!window.bcardAccountObject) return;
+    pending = 'authenticating'; waiting(); message.textContent = '로그인 중입니다…';
+    const credentials = JSON.stringify({ username: username.value, password: password.value });
+    password.value = '';
+    window.bcardUnity.SendMessage(window.bcardAccountObject, 'WebSignIn', credentials);
+  };
+  window.bcardLoginResult = (success, detail) => {
+    if (success) { enterGame(); return; }
+    pending = null; waiting(); message.textContent = detail || '로그인하지 못했습니다. 다시 시도해 주세요.';
+  };
+  form.addEventListener('submit', event => {
+    event.preventDefault(); if (pending || failed) return;
+    pending = 'login'; waiting(); message.textContent = gameReady ? '로그인 준비 중입니다…' : '게임 준비가 끝나면 로그인합니다.'; window.bcardTryLogin();
+  });
+  guest.addEventListener('click', () => {
+    if (pending || failed) return; pending = 'guest'; waiting();
+    message.textContent = '게임 준비가 끝나면 입장합니다.'; window.bcardTryLogin();
+  });
   window.bcardInstallPrompt = null;
   window.bcardInstalled = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); window.bcardInstallPrompt = event; });
@@ -30,9 +90,9 @@
   }
   const build = 'Build';
   const config = {
-    dataUrl: build + '/WebGL.data?v=WebRelease-20261127-190136-422',
-    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261127-190136-422',
-    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261127-190136-422',
+    dataUrl: build + '/WebGL.data?v=WebRelease-20261201-014211-878',
+    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261201-014211-878',
+    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261201-014211-878',
     streamingAssetsUrl: 'StreamingAssets',
     companyName: "DefaultCompany",
     productName: "B-CARD",
@@ -40,15 +100,18 @@
     cacheControl: () => 'no-store'
   };
   const loader = document.createElement('script');
-  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261127-190136-422';
-  loader.onerror = () => { status.textContent = '게임 파일을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요.'; };
+  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261201-014211-878';
+  loader.onerror = () => { failed = true; pending = null; waiting(); status.textContent = '게임 파일을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요.'; };
   loader.onload = () => createUnityInstance(document.querySelector('#unity-canvas'), config, progress => {
-    status.textContent = '게임을 불러오는 중입니다… ' + Math.round(progress * 100) + '%';
+    const percent = Math.round(progress * 100);
+    status.textContent = '게임을 불러오는 중입니다… ' + percent + '%';
+    document.querySelector('#progress-fill').style.width = percent + '%'; progressBar.setAttribute('aria-valuenow', percent);
   }).then(instance => {
     window.bcardUnity = instance;
-    status.hidden = true;
-  }).catch(error => { console.error(error); status.textContent = '게임을 시작하지 못했습니다. 브라우저와 연결 상태를 확인해 주세요.'; });
+    gameReady = true; status.textContent = '게임 준비 완료'; window.bcardTryLogin();
+  }).catch(error => { console.error(error); failed = true; pending = null; waiting(); status.textContent = '게임을 시작하지 못했습니다. 브라우저와 연결 상태를 확인해 주세요.'; });
   document.body.appendChild(loader);
 </script>
 </body>
 </html>
+
