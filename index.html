@@ -12,7 +12,22 @@
     * { box-sizing:border-box; }
     html,body { margin:0; width:100%; min-height:100%; background:#0a0a0a; color:#fff2df; font:16px system-ui,sans-serif; }
     main { height:100vh; height:100dvh; display:flex; align-items:center; justify-content:center; }
-    canvas { width:min(100vw,75vh); height:min(100vh,133.333vw); background:#181818; touch-action:none; }
+    canvas {
+      display:block;
+      width:min(100vw,75vh);
+      height:min(100vh,133.333vw);
+      width:min(100vw,75dvh);
+      height:min(100dvh,133.333vw);
+      background:#181818;
+      touch-action:none;
+    }
+    @media (pointer:coarse), (max-width:700px) {
+      main {
+        padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+        background:#000;
+      }
+      canvas { width:100%; height:100%; }
+    }
     #welcome {
       --ink:#111116;
       --paper:#fff2df;
@@ -96,6 +111,7 @@
     .access-panel { min-width:0; padding:clamp(26px,4vw,47px); }
     h1 { margin:0 0 23px; font-size:clamp(27px,4.5vw,38px); font-weight:900; letter-spacing:-.055em; }
     #login-form { display:grid; gap:14px; }
+    .account-actions { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
     label { display:block; margin:0 0 6px; font-size:14px; font-weight:750; }
     input {
       display:block;
@@ -125,6 +141,8 @@
     .entry-action span { display:inline-block; transform:skewX(5deg); }
     .entry-action:hover:not(:disabled) { background:#ffdbbb; }
     .entry-action:active:not(:disabled) { box-shadow:1px 1px 0 var(--ink); transform:translate(3px,3px) skewX(-5deg); }
+    #signup { background:#fffaf0; }
+    #signup:hover:not(:disabled) { background:#ffecda; }
     #guest { margin-top:11px; background:var(--ink); color:var(--paper); }
     #guest:hover:not(:disabled) { background:#382426; }
     button:disabled { opacity:.63; cursor:default; }
@@ -161,14 +179,20 @@
       <div class="deck-mark" aria-hidden="true"><span></span><span></span><span></span></div>
     </div>
     <div class="access-panel">
-      <h1>게임 접속</h1>
+      <h1 id="entry-heading">게임 접속</h1>
       <form id="login-form">
         <div><label for="username">사용자 이름</label><input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
-        <div><label for="password">비밀번호</label><input id="password" type="password" autocomplete="current-password" required></div>
-        <button id="login" class="entry-action" type="submit"><span>로그인</span></button>
+        <div>
+          <label for="password">비밀번호</label><input id="password" type="password" autocomplete="current-password" required>
+          <p id="password-rules" class="help" hidden>8~30자, 영문 대·소문자, 숫자, 특수문자를 포함해 주세요.</p>
+        </div>
+        <div id="confirmation" hidden><label for="password-confirm">비밀번호 확인</label><input id="password-confirm" type="password" autocomplete="new-password" disabled></div>
+        <div class="account-actions">
+          <button id="login" class="entry-action" type="submit"><span>로그인</span></button>
+          <button id="signup" class="entry-action" type="button"><span>회원가입</span></button>
+        </div>
       </form>
-      <button id="guest" class="entry-action" type="button" aria-describedby="guest-help"><span>바로 시작</span></button>
-      <p id="guest-help" class="help">이전 로그인을 복원하거나 게스트로 입장합니다.</p>
+      <button id="guest" class="entry-action" type="button"><span>게스트</span></button>
       <p id="message" role="status" aria-live="polite"></p>
       <div class="progress" role="progressbar" aria-label="게임 로딩" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="progress-fill"></span></div>
       <p id="status">게임을 불러오는 중입니다…</p>
@@ -179,28 +203,61 @@
 <script>
   const status = document.querySelector('#status');
   const welcome = document.querySelector('#welcome'), form = document.querySelector('#login-form');
-  const login = document.querySelector('#login'), guest = document.querySelector('#guest');
+  const login = document.querySelector('#login'), signup = document.querySelector('#signup'), guest = document.querySelector('#guest');
   const username = document.querySelector('#username'), password = document.querySelector('#password');
+  const confirmation = document.querySelector('#confirmation'), passwordConfirm = document.querySelector('#password-confirm');
+  const heading = document.querySelector('#entry-heading'), passwordRules = document.querySelector('#password-rules');
   const message = document.querySelector('#message'), progressBar = document.querySelector('.progress');
-  let pending = null, gameReady = false, failed = false;
-  function enterGame() { password.value = ''; pending = null; welcome.hidden = true; document.querySelector('#unity-canvas').focus(); }
-  function waiting() { login.disabled = !!pending; guest.disabled = !!pending; }
+  let signingUp = false, pending = null, gameReady = false, failed = false;
+  function clearPasswords() { password.value = passwordConfirm.value = ''; }
+  function enterGame() { clearPasswords(); pending = null; welcome.hidden = true; document.querySelector('#unity-canvas').focus(); }
+  function waiting() {
+    login.disabled = signup.disabled = guest.disabled = !!pending || failed;
+    username.readOnly = password.readOnly = passwordConfirm.readOnly = !!pending;
+  }
+  signup.addEventListener('click', () => {
+    signingUp = !signingUp;
+    clearPasswords();
+    message.textContent = '';
+    heading.textContent = signingUp ? '회원가입' : '게임 접속';
+    login.firstElementChild.textContent = signingUp ? '가입하고 시작' : '로그인';
+    signup.firstElementChild.textContent = signingUp ? '로그인으로' : '회원가입';
+    confirmation.hidden = passwordRules.hidden = !signingUp;
+    passwordConfirm.disabled = !signingUp;
+    passwordConfirm.required = signingUp;
+    password.autocomplete = signingUp ? 'new-password' : 'current-password';
+    if (signingUp) password.setAttribute('aria-describedby', 'password-rules');
+    else password.removeAttribute('aria-describedby');
+    username.focus();
+  });
   window.bcardTryLogin = () => {
-    if (!pending || !gameReady || failed) return;
-    if (pending === 'guest') { enterGame(); return; }
-    if (!window.bcardAccountObject) return;
-    pending = 'authenticating'; waiting(); message.textContent = '로그인 중입니다…';
-    const credentials = JSON.stringify({ username: username.value, password: password.value });
-    password.value = '';
-    window.bcardUnity.SendMessage(window.bcardAccountObject, 'WebSignIn', credentials);
+    if (!pending || pending === 'authenticating' || !gameReady || failed || !window.bcardAccountObject) return;
+    const action = pending;
+    pending = 'authenticating';
+    const accountObject = window.bcardAccountObject;
+    if (action === 'guest') {
+      clearPasswords();
+      message.textContent = '게스트로 입장하고 있습니다…';
+      window.bcardUnity.SendMessage(accountObject, 'WebEnterGuest');
+      return;
+    }
+    message.textContent = action === 'signup' ? '계정을 만들고 있습니다…' : '로그인 중입니다…';
+    const credentials = JSON.stringify({ username: username.value.trim(), password: password.value });
+    clearPasswords();
+    window.bcardUnity.SendMessage(accountObject, action === 'signup' ? 'WebSignUp' : 'WebSignIn', credentials);
   };
   window.bcardLoginResult = (success, detail) => {
     if (success) { enterGame(); return; }
-    pending = null; waiting(); message.textContent = detail || '로그인하지 못했습니다. 다시 시도해 주세요.';
+    pending = null; waiting(); message.textContent = detail || '입장하지 못했습니다. 다시 시도해 주세요.';
   };
   form.addEventListener('submit', event => {
     event.preventDefault(); if (pending || failed) return;
-    pending = 'login'; waiting(); message.textContent = gameReady ? '로그인 준비 중입니다…' : '게임 준비가 끝나면 로그인합니다.'; window.bcardTryLogin();
+    if (signingUp && password.value !== passwordConfirm.value) {
+      message.textContent = '비밀번호와 비밀번호 확인이 일치하지 않습니다.';
+      passwordConfirm.focus();
+      return;
+    }
+    pending = signingUp ? 'signup' : 'login'; waiting(); message.textContent = '게임 준비가 끝나면 계속합니다.'; window.bcardTryLogin();
   });
   guest.addEventListener('click', () => {
     if (pending || failed) return; pending = 'guest'; waiting();
@@ -215,9 +272,9 @@
   }
   const build = 'Build';
   const config = {
-    dataUrl: build + '/WebGL.data?v=WebRelease-20261201-064826-279',
-    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261201-064826-279',
-    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261201-064826-279',
+    dataUrl: build + '/WebGL.data?v=WebRelease-20261201-080816-976',
+    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261201-080816-976',
+    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261201-080816-976',
     streamingAssetsUrl: 'StreamingAssets',
     companyName: "DefaultCompany",
     productName: "B-CARD",
@@ -225,7 +282,7 @@
     cacheControl: () => 'no-store'
   };
   const loader = document.createElement('script');
-  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261201-064826-279';
+  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261201-080816-976';
   loader.onerror = () => { failed = true; pending = null; waiting(); status.textContent = '게임 파일을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요.'; };
   loader.onload = () => createUnityInstance(document.querySelector('#unity-canvas'), config, progress => {
     const percent = Math.round(progress * 100);
