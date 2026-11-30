@@ -6,6 +6,7 @@ const { WebSocketServer, WebSocket } = require('ws');
 function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10 * 60 * 1000 } = {}) {
   const rooms = new Map();
   const waiting = [];
+  const tagWaiting = [];
   const server = http.createServer((req, res) => {
     if (req.url === '/health' && req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }); res.end('ok'); return; }
     res.writeHead(404); res.end();
@@ -19,6 +20,28 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
     sockets.handleUpgrade(req, socket, head, ws => sockets.emit('connection', ws));
   });
   const send = (socket, msg) => { if (socket && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 1024 * 1024) socket.send(JSON.stringify(msg)); };
+  const broadcast = (room, msg) => room.members.forEach(member => send(member.socket, msg));
+  const roster = room => broadcast(room, { type: 'party-state', code: room.code,
+    members: room.members.map(member => member.profile), queued: tagWaiting.includes(room) });
+  function removeTag(room) {
+    const at = tagWaiting.indexOf(room);
+    if (at >= 0) tagWaiting.splice(at, 1);
+  }
+  function startParty(room, mode) {
+    removeTag(room);
+    rooms.delete(room.code);
+    clearTimeout(room.timeout);
+    room.started = true;
+    room.members.forEach(({ socket }, player) => {
+      socket.bcardMatch(room, player);
+      send(socket, { type: 'prepare', player, count: room.members.length, mode });
+    });
+  }
+  function profile(msg) {
+    if (typeof msg.id !== 'string' || !/^[a-f0-9]{32}$/.test(msg.id)) return null;
+    return { id: msg.id, name: typeof msg.name === 'string' ? msg.name.trim().slice(0, 20) : '',
+      card: typeof msg.card === 'string' ? msg.card.slice(0, 80) : '' };
+  }
   sockets.on('connection', ws => {
     let room = null, role = -1, queued = false, messages = 0, windowStart = Date.now();
     const joinDeadline = setTimeout(() => { if (!room) ws.close(1008, 'Room request timed out'); }, 15000);
@@ -39,25 +62,77 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
         send(opponent, { type: 'matched', player: 0 }); send(ws, { type: 'matched', player: 1 }); return;
       }
       if (queued) return fail('이미 매칭을 기다리고 있습니다.');
-      if (msg.type === 'create' && !room) {
+      if ((msg.type === 'create' || msg.type === 'party') && !room) {
         if (rooms.size >= 256) return fail('Server is busy');
+        const owner = msg.type === 'party' ? profile(msg) : null;
+        if (msg.type === 'party' && !owner) return fail('플레이어 정보를 확인할 수 없습니다.');
         let code;
         do { code = String(crypto.randomInt(10000)).padStart(4, '0'); } while (rooms.has(code));
         room = { code, host: ws, guest: null, expiresAt: Date.now() + roomTtlMs }; role = 0; rooms.set(code, room);
+        if (owner) room.members = [{ socket: ws, profile: owner }];
         const createdRoom = room;
         room.timeout = setTimeout(() => {
           if (rooms.get(code) !== createdRoom || createdRoom.guest) return;
-          rooms.delete(code); send(ws, { type: 'closed', message: '참가 코드가 만료되었습니다.' }); ws.close(1000, 'Room expired');
+          rooms.delete(code); removeTag(createdRoom);
+          const members = createdRoom.members || [{ socket: ws }];
+          members.forEach(({ socket }) => { send(socket, { type: 'closed', message: '참가 코드가 만료되었습니다.' }); socket.close(1000, 'Room expired'); });
         }, roomTtlMs);
         room.timeout.unref();
+        if (owner) { clearTimeout(joinDeadline); return roster(room); }
         return send(ws, { type: 'created', code, player: 0 });
       }
       if (msg.type === 'join' && !room) {
         if (typeof msg.code !== 'string' || !/^\d{4}$/.test(msg.code)) return fail('올바른 4자리 코드를 입력하세요.');
         const found = rooms.get(msg.code);
         if (!found || !found.host || found.host.readyState !== WebSocket.OPEN || found.guest || Date.now() > found.expiresAt) return fail('방이 없거나 참가할 수 없습니다. 코드를 확인하세요.');
+        if (found.members) {
+          const member = profile(msg);
+          if (!member) return fail('같은 게임 버전에서 참가해 주세요.');
+          if (found.members.length >= 4 || tagWaiting.includes(found)) return fail('지금은 이 방에 참가할 수 없습니다.');
+          if (found.members.some(item => item.profile.id === member.id)) return fail('이미 이 방에 참가한 플레이어입니다.');
+          room = found; role = room.members.length; clearTimeout(joinDeadline);
+          room.members.push({ socket: ws, profile: member });
+          return roster(room);
+        }
         room = found; role = 1; room.guest = ws; clearTimeout(room.timeout);
         send(ws, { type: 'joined', player: 1 }); send(room.host, { type: 'peer-joined' }); return;
+      }
+      if (room?.members) {
+        if (!room.started) {
+          if (role !== 0) return fail('방장만 대전을 시작할 수 있습니다.');
+          const count = room.members.length;
+          if (msg.type === 'cancel-tag') { removeTag(room); return roster(room); }
+          if (msg.type === 'party-play') {
+            if (tagWaiting.includes(room)) return fail('태그매치를 먼저 취소하세요.');
+            if (msg.data === 'duel' && count === 2) return startParty(room, 'duel');
+            if (msg.data === 'free' && count >= 3) return startParty(room, 'free');
+            return fail('1대1은 두 명, 다인전은 세 명 이상이 필요합니다.');
+          }
+          if (msg.type === 'tag' && count === 2) {
+            if (tagWaiting.includes(room)) return;
+            const opponent = tagWaiting.find(other => other.members.every(peer =>
+              peer.socket.readyState === WebSocket.OPEN && room.members.every(member => member.profile.id !== peer.profile.id)));
+            if (!opponent) { tagWaiting.push(room); return roster(room); }
+            rooms.delete(room.code); clearTimeout(room.timeout);
+            // Interleave the parties so turn order alternates between the two teams.
+            opponent.members = [opponent.members[0], room.members[0], opponent.members[1], room.members[1]];
+            return startParty(opponent, 'tag');
+          }
+          return fail('현재 방에서 사용할 수 없는 요청입니다.');
+        }
+        if (typeof msg.data !== 'string' || msg.data.length > 240000) return fail('Invalid room message');
+        if (role > 0 && (room.begun ? msg.type === 'command' : msg.type === 'deck'))
+          return send(room.members[0].socket, { type: msg.type, player: role, data: msg.data });
+        if (role === 0 && msg.type === 'start' && !room.begun) {
+          room.begun = true;
+          return room.members.slice(1).forEach(member => send(member.socket, { type: 'start', data: msg.data }));
+        }
+        if (role === 0 && ['view', 'rejected'].includes(msg.type)) {
+          if (msg.type === 'rejected' && msg.player === 0) return broadcast(room, { type: 'rejected', data: msg.data });
+          if (Number.isInteger(msg.player) && msg.player > 0 && msg.player < room.members.length)
+            return send(room.members[msg.player].socket, { type: msg.type, data: msg.data });
+        }
+        return fail('Message not allowed');
       }
       if (!room || typeof msg.data !== 'string' || msg.data.length > 240000) return fail('Invalid room message');
       if (role === 1 && msg.type === 'deck') return send(room.host, { type: 'deck', data: msg.data });
@@ -67,11 +142,29 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
       if (role === 0 && msg.type === 'rejected') return send(room.guest, { type: 'rejected', data: msg.data });
       return fail('Message not allowed');
     });
-    ws.bcardMatch = matched => { queued = false; room = matched; role = 0; };
+    ws.bcardMatch = (matched, player = 0) => { queued = false; room = matched; role = player; };
     ws.on('close', () => {
       clearTimeout(joinDeadline);
       if (queued) { const index = waiting.indexOf(ws); if (index !== -1) waiting.splice(index, 1); queued = false; }
       if (!room) return;
+      if (room.members) {
+        removeTag(room);
+        if (!room.started && role > 0 && !room.ended) {
+          room.members = room.members.filter(member => member.socket !== ws);
+          room.members.forEach((member, index) => member.socket.bcardMatch(room, index));
+          roster(room);
+        } else if (!room.ended) {
+          room.ended = true;
+          rooms.delete(room.code); clearTimeout(room.timeout);
+          room.members.forEach(({ socket }) => {
+            if (socket === ws) return;
+            send(socket, { type: 'closed', message: '참가자와의 연결이 종료되었습니다.' });
+            socket.close(1000, 'Party disconnected');
+          });
+        }
+        room = null;
+        return;
+      }
       clearTimeout(room.timeout);
       if (role === 0) { rooms.delete(room.code); send(room.guest, { type: 'closed', message: 'Host disconnected' }); if (room.guest) room.guest.close(1000, 'Host disconnected'); }
       else if (room.guest === ws) { rooms.delete(room.code); room.guest = null; send(room.host, { type: 'peer-left' }); if (room.host) room.host.close(1000, 'Guest disconnected'); }
