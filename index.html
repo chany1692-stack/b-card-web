@@ -272,9 +272,9 @@
   }
   const build = 'Build';
   const config = {
-    dataUrl: build + '/WebGL.data?v=WebRelease-20261201-190503-365',
-    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261201-190503-365',
-    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261201-190503-365',
+    dataUrl: build + '/WebGL.data.bin?v=WebRelease-20261201-220620-361',
+    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261201-220620-361',
+    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261201-220620-361',
     streamingAssetsUrl: 'StreamingAssets',
     companyName: "DefaultCompany",
     productName: "B-CARD",
@@ -282,9 +282,25 @@
     cacheControl: () => 'no-store'
   };
   const loader = document.createElement('script');
-  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261201-190503-365';
+  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261201-220620-361';
   loader.onerror = () => { failed = true; pending = null; waiting(); status.textContent = '게임 파일을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요.'; };
-  loader.onload = () => createUnityInstance(document.querySelector('#unity-canvas'), config, progress => {
+  async function createPackedUnityInstance(canvas, config, progress) {
+    const response = await fetch(config.dataUrl);
+    if (!response.ok || !response.body) throw new Error('Game data download failed (' + response.status + ').');
+    const total = Number(response.headers.get('Content-Length'));
+    let loaded = 0;
+    const download = new TransformStream({ transform(chunk, controller) {
+      loaded += chunk.byteLength;
+      if (total > 0) progress(Math.min(loaded / total, 1) * .65);
+      controller.enqueue(chunk);
+    } });
+    const data = response.body.pipeThrough(download).pipeThrough(new DecompressionStream('gzip'));
+    const dataUrl = URL.createObjectURL(await new Response(data).blob());
+    try {
+      return await createUnityInstance(canvas, { ...config, dataUrl }, value => progress(.65 + value * .35));
+    } finally { URL.revokeObjectURL(dataUrl); }
+  }
+  loader.onload = () => createPackedUnityInstance(document.querySelector('#unity-canvas'), config, progress => {
     const percent = Math.round(progress * 100);
     status.textContent = '게임을 불러오는 중입니다… ' + percent + '%';
     document.querySelector('#progress-fill').style.width = percent + '%'; progressBar.setAttribute('aria-valuenow', percent);

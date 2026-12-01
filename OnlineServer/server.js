@@ -3,8 +3,10 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 
-function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10 * 60 * 1000 } = {}) {
+function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10 * 60 * 1000,
+  friendCodeTtlMs = 24 * 60 * 60 * 1000 } = {}) {
   const rooms = new Map();
+  const friendCodes = new Map();
   const waiting = [];
   const tagWaiting = [];
   const server = http.createServer((req, res) => {
@@ -42,6 +44,30 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
     return { id: msg.id, name: typeof msg.name === 'string' ? msg.name.trim().slice(0, 20) : '',
       card: typeof msg.card === 'string' ? msg.card.slice(0, 80) : '' };
   }
+  function handleFriendRequest(ws, msg) {
+    const now = Date.now();
+    let response;
+    if (msg.type === 'friend-code') {
+      const owner = profile(msg);
+      for (const [code, entry] of friendCodes) if (entry.expiresAt <= now) friendCodes.delete(code);
+      if (!owner) response = { type: 'error', message: '플레이어 정보를 확인할 수 없습니다.' };
+      else if (friendCodes.size >= 4096) response = { type: 'error', message: '잠시 후 코드를 다시 발급해 주세요.' };
+      else {
+        let code;
+        do { code = crypto.randomBytes(5).toString('hex').toUpperCase(); } while (friendCodes.has(code));
+        friendCodes.set(code, { profile: owner, expiresAt: now + friendCodeTtlMs });
+        response = { type: 'friend-code', code };
+      }
+    } else {
+      const code = typeof msg.code === 'string' ? msg.code.toUpperCase() : '';
+      const entry = /^[0-9A-F]{10}$/.test(code) ? friendCodes.get(code) : null;
+      response = entry && entry.expiresAt > now
+        ? { type: 'friend-found', profile: entry.profile }
+        : { type: 'error', message: '친구 코드를 찾을 수 없습니다. 코드를 확인하거나 새 코드를 받아 주세요.' };
+    }
+    send(ws, response);
+    ws.close(1000, 'Friend request complete');
+  }
   sockets.on('connection', ws => {
     let room = null, role = -1, queued = false, messages = 0, windowStart = Date.now();
     const joinDeadline = setTimeout(() => { if (!room) ws.close(1008, 'Room request timed out'); }, 15000);
@@ -53,6 +79,8 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
       if (++messages > 200) return ws.close(1008, 'Rate limit');
       let msg; try { msg = JSON.parse(raw.toString()); } catch { return fail('Invalid message'); }
       if (!msg || typeof msg.type !== 'string') return fail('Invalid message');
+      if (!room && !queued && (msg.type === 'friend-code' || msg.type === 'friend-find'))
+        return handleFriendRequest(ws, msg);
       if (msg.type === 'quick' && !room && !queued) {
         let opponent;
         while (waiting.length && !opponent) { const candidate = waiting.shift(); if (candidate.readyState === WebSocket.OPEN) opponent = candidate; }

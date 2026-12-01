@@ -1,5 +1,7 @@
 Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'
 
+BCard Round is derived from the bundled Noto Sans KR by fixing its weight and rounding its outlines. The copyright notice above and the license below apply to both fonts.
+
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
 https://scripts.sil.org/OFL
