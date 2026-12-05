@@ -303,9 +303,9 @@
   }
   const build = 'Build';
   const config = {
-    dataUrl: build + '/WebGL.data.bin?v=WebRelease-20261204-192530-198',
-    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261204-192530-198',
-    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261204-192530-198',
+    dataUrl: build + '/WebGL.data.bin?v=WebRelease-20261205-234118-696',
+    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261205-234118-696',
+    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261205-234118-696',
     streamingAssetsUrl: 'StreamingAssets',
     companyName: "DefaultCompany",
     productName: "B-CARD",
@@ -313,7 +313,7 @@
     cacheControl: () => 'no-store'
   };
   const loader = document.createElement('script');
-  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261204-192530-198';
+  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261205-234118-696';
   loader.onerror = () => { failed = true; pending = null; waiting(); status.textContent = '게임 파일을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요.'; };
   async function createPackedUnityInstance(canvas, config, progress) {
     const response = await fetch(config.dataUrl);
