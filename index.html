@@ -236,7 +236,27 @@
   const message = document.querySelector('#message'), progressBar = document.querySelector('.progress');
   let signingUp = false, pending = null, gameReady = false, failed = false;
   function clearPasswords() { password.value = passwordConfirm.value = ''; }
-  function enterGame() { clearPasswords(); pending = null; welcome.hidden = true; document.querySelector('#unity-canvas').focus(); }
+  function startPresence() {
+    let endpoint;
+    try {
+      const relay = new URL(window.BCARD_RELAY_URL);
+      if (relay.protocol !== 'ws:' && relay.protocol !== 'wss:') return;
+      endpoint = new URL('/presence', (relay.protocol === 'wss:' ? 'https://' : 'http://') + relay.host);
+    } catch { return; }
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+    endpoint.searchParams.set('id', id);
+    async function heartbeat() {
+      try {
+        const response = await fetch(endpoint, { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(12000) });
+        if (!response.ok) throw new Error('Presence unavailable');
+        const { online } = await response.json();
+        window.bcardOnlineCount = Number.isInteger(online) && online >= 0 ? online : -1;
+      } catch { window.bcardOnlineCount = -1; }
+      setTimeout(heartbeat, 15000);
+    }
+    heartbeat();
+  }
+  function enterGame() { clearPasswords(); pending = null; welcome.hidden = true; document.querySelector('#unity-canvas').focus(); startPresence(); }
   function waiting() {
     login.disabled = signup.disabled = guest.disabled = !!pending || failed;
     username.readOnly = password.readOnly = passwordConfirm.readOnly = !!pending;
@@ -303,9 +323,9 @@
   }
   const build = 'Build';
   const config = {
-    dataUrl: build + '/WebGL.data?v=WebRelease-20261206-012857-545',
-    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261206-012857-545',
-    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261206-012857-545',
+    dataUrl: build + '/WebGL.data?v=WebRelease-20261206-015200-136',
+    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261206-015200-136',
+    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261206-015200-136',
     streamingAssetsUrl: 'StreamingAssets',
     companyName: "DefaultCompany",
     productName: "B-CARD",
@@ -313,7 +333,7 @@
     cacheControl: () => 'no-store'
   };
   const loader = document.createElement('script');
-  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261206-012857-545';
+  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261206-015200-136';
   loader.onerror = () => { failed = true; pending = null; waiting(); status.textContent = '게임 파일을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요.'; };
   loader.onload = () => createUnityInstance(document.querySelector('#unity-canvas'), config, progress => {
     const percent = Math.round(progress * 100);

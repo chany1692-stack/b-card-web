@@ -9,7 +9,21 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
   const friendCodes = new Map();
   const waiting = [];
   const tagWaiting = [];
+  const presence = new Map();
   const server = http.createServer((req, res) => {
+    const presenceRequest = req.url.match(/^\/presence\?id=([a-f0-9]{32})$/);
+    if (req.method === 'GET' && presenceRequest) {
+      const origin = req.headers.origin;
+      if (requireOrigin && !allowedOrigins.includes(origin)) { res.writeHead(403).end(); return; }
+      const now = Date.now();
+      for (const [id, expiry] of presence) if (expiry <= now) presence.delete(id);
+      const id = presenceRequest[1];
+      if (presence.size < 4096 || presence.has(id)) presence.set(id, now + 90000);
+      if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Origin' });
+      res.end(JSON.stringify({ online: presence.size }));
+      return;
+    }
     if (req.url === '/health' && req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }); res.end('ok'); return; }
     res.writeHead(404); res.end();
   });
