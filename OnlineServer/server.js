@@ -1,10 +1,11 @@
 'use strict';
 const http = require('node:http');
 const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
 const { WebSocketServer, WebSocket } = require('ws');
 
 function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10 * 60 * 1000,
-  friendCodeTtlMs = 24 * 60 * 60 * 1000 } = {}) {
+  resumeMs = 90000, friendCodeTtlMs = 24 * 60 * 60 * 1000 } = {}) {
   const rooms = new Map();
   const friendCodes = new Map();
   const waiting = [];
@@ -35,7 +36,10 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
     }
     sockets.handleUpgrade(req, socket, head, ws => sockets.emit('connection', ws));
   });
-  const send = (socket, msg) => { if (socket && socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 1024 * 1024) socket.send(JSON.stringify(msg)); };
+  const send = (socket, msg) => {
+    if (socket && (socket.attach || (socket.readyState === WebSocket.OPEN && socket.bufferedAmount < 1024 * 1024)))
+      socket.send(JSON.stringify(msg));
+  };
   const broadcast = (room, msg) => room.members.forEach(member => send(member.socket, msg));
   const roster = room => broadcast(room, { type: 'party-state', code: room.code,
     members: room.members.map(member => member.profile), queued: tagWaiting.includes(room) });
@@ -82,7 +86,100 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
     send(ws, response);
     ws.close(1000, 'Friend request complete');
   }
-  sockets.on('connection', ws => {
+  // Room references stay stable when a browser replaces its transport.
+  const sessions = new Map();
+  function createSeat() {
+    const seat = new EventEmitter();
+    const token = crypto.randomBytes(32).toString('hex');
+    let socket, expiry, received = 0, sent = 0, bytes = 0;
+    const pending = [];
+    sessions.set(token, seat);
+    Object.defineProperty(seat, 'readyState', { get: () => socket?.readyState ?? WebSocket.CLOSED });
+    seat.close = (code = 1000, reason = '') => {
+      if (!sessions.delete(token)) return;
+      clearTimeout(expiry);
+      const old = socket; socket = null;
+      old?.close(code, reason);
+      seat.emit('close');
+    };
+    function write(text) {
+      if (socket?.readyState !== WebSocket.OPEN) return;
+      if (socket.bufferedAmount >= 1048576) return socket.terminate();
+      socket.send(text);
+    }
+    seat.send = text => {
+      const msg = JSON.parse(text);
+      if (msg.type === 'hand-gesture') return write(text);
+      const data = JSON.stringify({ ...msg, seq: ++sent });
+      bytes += data.length;
+      if (bytes > 1048576 || pending.length >= 128) return seat.close(1008, 'Resume backlog full');
+      pending.push({ seq: sent, data });
+      write(data);
+    };
+    function ack(n) {
+      if (!Number.isSafeInteger(n) || n > sent) return;
+      while (pending.length && pending[0].seq <= n) bytes -= pending.shift().data.length;
+    }
+    seat.attach = (next, last) => {
+      clearTimeout(expiry);
+      const old = socket; socket = next;
+      old?.close(1000, 'Replaced');
+      ack(last);
+      write(JSON.stringify({ type: 'session', token, ack: received }));
+      for (const item of pending) write(item.data);
+      next.on('close', () => {
+        if (socket !== next) return;
+        socket = null;
+        expiry = setTimeout(() => seat.close(), resumeMs);
+        expiry.unref();
+      });
+      next.on('message', (raw, binary) => {
+        if (socket !== next) return;
+        if (binary) return seat.close(1003, 'Text only');
+        let msg;
+        try { msg = JSON.parse(raw.toString()); } catch { return seat.close(1008); }
+        if (msg?.type === 'leave') return seat.close();
+        if (msg?.type === 'ack') return ack(msg.seq);
+        if (msg?.type === 'probe') return write('{"type":"alive"}');
+        if (msg?.type !== 'hand-gesture') {
+          if (msg?.seq !== received + 1) return seat.close(1008, 'Invalid sequence');
+          write(JSON.stringify({ type: 'ack', seq: ++received }));
+        }
+        seat.emit('message', raw, false);
+      });
+      seat.emit('resume');
+    };
+    return seat;
+  }
+  sockets.on('connection', socket => {
+    const timer = setTimeout(() => socket.close(1008, 'Join timeout'), 15000);
+    socket.once('close', () => clearTimeout(timer));
+    socket.on('error', () => {});
+    socket.once('message', (raw, binary) => {
+      clearTimeout(timer);
+      let msg;
+      try { msg = JSON.parse(raw.toString()); } catch { return socket.close(1008); }
+      if (binary || !msg) return socket.close(1003);
+      if (msg.type === 'cancel-resume') {
+        sessions.get(msg.token)?.close();
+        return socket.close(1000);
+      }
+      if (msg.type === 'resume') {
+        const seat = sessions.get(msg.token);
+        if (!seat) return socket.close(4001, 'Session expired');
+        return seat.attach(socket, msg.last);
+      }
+      let ws = socket;
+      if (msg.recover === true && ['quick','party','join','create'].includes(msg.type)) {
+        if (sessions.size >= 512) return socket.close(1013);
+        ws = createSeat();
+        ws.attach(socket, 0);
+      }
+      register(ws);
+      ws.emit('message', raw, false);
+    });
+  });
+  function register(ws) {
     let room = null, role = -1, queued = false, messages = 0, windowStart = Date.now();
     const joinDeadline = setTimeout(() => { if (!room) ws.close(1008, 'Room request timed out'); }, 15000);
     const fail = message => send(ws, { type: 'error', message });
@@ -96,12 +193,11 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
       if (!room && !queued && (msg.type === 'friend-code' || msg.type === 'friend-find'))
         return handleFriendRequest(ws, msg);
       if (msg.type === 'quick' && !room && !queued) {
-        let opponent;
-        while (waiting.length && !opponent) { const candidate = waiting.shift(); if (candidate.readyState === WebSocket.OPEN) opponent = candidate; }
-        if (!opponent) { queued = true; clearTimeout(joinDeadline); waiting.push(ws); return send(ws, { type: 'waiting' }); }
-        room = { code: null, host: opponent, guest: ws }; role = 1;
-        opponent.bcardMatch(room);
-        send(opponent, { type: 'matched', player: 0 }); send(ws, { type: 'matched', player: 1 }); return;
+        ws.bcardProfile = profile(msg) || { id: '', name: typeof msg.name === 'string' ? msg.name.trim().slice(0, 20) : '', card: '' };
+        queued = true; clearTimeout(joinDeadline); waiting.push(ws);
+        pairWaiting();
+        if (queued) send(ws, { type: 'waiting' });
+        return;
       }
       if (queued) return fail('이미 매칭을 기다리고 있습니다.');
       if ((msg.type === 'create' || msg.type === 'party') && !room) {
@@ -194,6 +290,7 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
       if (role === 0 && msg.type === 'rejected') return send(room.guest, { type: 'rejected', data: msg.data });
       return fail('Message not allowed');
     });
+    ws.on('resume', () => { if (queued) pairWaiting(); });
     ws.bcardMatch = (matched, player = 0) => { queued = false; room = matched; role = player; };
     ws.on('close', () => {
       clearTimeout(joinDeadline);
@@ -222,7 +319,16 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
       else if (room.guest === ws) { rooms.delete(room.code); room.guest = null; send(room.host, { type: 'peer-left' }); if (room.host) room.host.close(1000, 'Guest disconnected'); }
       room = null;
     });
-  });
+  }
+  function pairWaiting() {
+    const [host, guest] = waiting.filter(peer => peer.readyState === WebSocket.OPEN);
+    if (!guest) return;
+    const match = { code: null, host, guest };
+    for (const peer of [host, guest]) waiting.splice(waiting.indexOf(peer), 1);
+    host.bcardMatch(match, 0); guest.bcardMatch(match, 1);
+    send(host, { type: 'matched', player: 0, profile: guest.bcardProfile });
+    send(guest, { type: 'matched', player: 1, profile: host.bcardProfile });
+  }
   return { server, sockets };
 }
 if (require.main === module) {
