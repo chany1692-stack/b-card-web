@@ -139,6 +139,13 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
         room = found; role = 1; room.guest = ws; clearTimeout(room.timeout);
         send(ws, { type: 'joined', player: 1 }); send(room.host, { type: 'peer-joined' }); return;
       }
+      if (msg.type === 'hand-gesture') {
+        if (!room?.begun || (room.members && room.members.length !== 2) ||
+            typeof msg.data !== 'string' || !/^(closed|open|[hd][0-9]{1,2})$/.test(msg.data))
+          return fail('Invalid hand gesture');
+        const peer = room.members ? room.members[1 - role].socket : (role === 0 ? room.guest : room.host);
+        return send(peer, { type: 'hand-gesture', data: msg.data });
+      }
       if (room?.members) {
         if (!room.started) {
           if (role !== 0) return fail('방장만 대전을 시작할 수 있습니다.');
@@ -178,7 +185,10 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
       }
       if (!room || typeof msg.data !== 'string' || msg.data.length > 240000) return fail('Invalid room message');
       if (role === 1 && msg.type === 'deck') return send(room.host, { type: 'deck', data: msg.data });
-      if (role === 0 && msg.type === 'start') return send(room.guest, { type: 'start', data: msg.data });
+      if (role === 0 && msg.type === 'start') {
+        room.begun = true;
+        return send(room.guest, { type: 'start', data: msg.data });
+      }
       if (role === 1 && msg.type === 'command') return send(room.host, { type: 'command', data: msg.data });
       if (role === 0 && msg.type === 'view') return send(room.guest, { type: 'view', data: msg.data });
       if (role === 0 && msg.type === 'rejected') return send(room.guest, { type: 'rejected', data: msg.data });
