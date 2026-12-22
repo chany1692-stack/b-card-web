@@ -314,10 +314,67 @@
     if (pending || failed) return; pending = 'guest'; waiting();
     message.textContent = '게임 준비가 끝나면 입장합니다.'; window.bcardTryLogin();
   });
-  window.bcardInstallPrompt = null;
-  window.bcardInstalled = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); window.bcardInstallPrompt = event; });
-  window.addEventListener('appinstalled', () => { window.bcardInstallPrompt = null; window.bcardInstalled = true; });
+  // Keep the Unity bridge usable even before a native install event is available.
+  (() => {
+    const standalone = matchMedia('(display-mode: standalone)');
+    const manifest = document.querySelector('link[rel="manifest"]').href;
+    const guide = document.createElement('dialog');
+    guide.id = 'install-guide';
+    guide.setAttribute('aria-labelledby','install-title');
+    guide.innerHTML = '<h2 id="install-title" style="margin:0">B-CARD 앱 설치</h2><p></p><button type="button">닫기</button>';
+    guide.style.cssText = 'width:min(90vw,380px);background:#fff0db;color:#191716;border:3px solid;padding:24px;line-height:1.65;word-break:keep-all';
+    const close = guide.querySelector('button');
+    close.style.cssText = 'background:#191716;color:white;font:inherit;width:100%;padding:10px;border:none';
+    close.onclick = () => guide.close();
+    document.body.appendChild(guide);
+    let nativePrompt = null, installed = false, check = 0;
+    function manual() {
+      const ua = navigator.userAgent;
+      const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      guide.querySelector('p').textContent = ios
+        ? 'Safari에서 이 페이지를 열고 공유 → 홈 화면에 추가 → 추가를 누르세요. 웹 앱으로 열기 옵션이 보이면 켜 주세요.'
+        : /Android/i.test(ua)
+        ? 'Chrome에서 이 페이지를 열고 오른쪽 위 ⋮ 메뉴 → 홈 화면에 추가 → 설치를 누르세요. 카카오톡 등 앱 안에서 열었다면 먼저 외부 브라우저로 열어 주세요.'
+        : 'Chrome 또는 Edge에서 주소창의 설치 아이콘이나 브라우저 메뉴의 앱 설치를 선택하세요. 설치 메뉴가 없다면 지원되는 브라우저에서 다시 열어 주세요.';
+      if (!guide.open) guide.showModal();
+    }
+    const action = { async prompt() {
+      // Unity clears the one-shot handle before invoking it. Restore the manual fallback.
+      refresh();
+      if (window.bcardInstalled) return;
+      const event = nativePrompt;
+      nativePrompt = null;
+      if (!event) return manual();
+      try { await event.prompt(); }
+      catch { if (!window.bcardInstalled) manual(); }
+    }};
+    function refresh() {
+      window.bcardInstalled = installed || standalone.matches || navigator.standalone === true;
+      window.bcardInstallPrompt = window.bcardInstalled ? null : action;
+      if (window.bcardInstalled && guide.open) guide.close();
+    }
+    async function detect() {
+      refresh();
+      if (!navigator.getInstalledRelatedApps || nativePrompt || installed) return;
+      const token = ++check;
+      try {
+        const apps = await navigator.getInstalledRelatedApps();
+        if (token !== check) return;
+        installed = apps.some(app => app.platform === 'webapp' && app.url && new URL(app.url,manifest).href === manifest);
+        refresh();
+      } catch { /* Unsupported checks must not hide installation instructions. */ }
+    }
+    window.addEventListener('beforeinstallprompt', event => {
+      event.preventDefault(); ++check; installed = false; nativePrompt = event; refresh();
+    });
+    window.addEventListener('appinstalled', () => {
+      ++check; nativePrompt = null; installed = true; refresh();
+    });
+    standalone.addEventListener?.('change',refresh);
+    window.addEventListener('pageshow',detect);
+    document.addEventListener('visibilitychange',() => { if (!document.hidden) detect(); });
+    detect();
+  })();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' }).catch(error => console.warn('Service worker:', error));
   }

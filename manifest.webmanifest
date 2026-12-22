@@ -3,6 +3,9 @@
   "short_name": "B-CARD",
   "start_url": "./",
   "scope": "./",
+  "related_applications": [
+    { "platform": "webapp", "url": "./manifest.webmanifest" }
+  ],
   "display": "standalone",
   "background_color": "#181818",
   "theme_color": "#181818",
