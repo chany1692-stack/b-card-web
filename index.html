@@ -314,6 +314,25 @@
     if (pending || failed) return; pending = 'guest'; waiting();
     message.textContent = '게임 준비가 끝나면 입장합니다.'; window.bcardTryLogin();
   });
+  window.bcardShowApk = () => {
+    if (window.bcardAndroidState) return;
+    let sheet = document.getElementById('apk-guide');
+    if (!sheet) {
+      sheet = document.createElement('dialog');
+      sheet.id = 'apk-guide';
+      sheet.setAttribute('aria-labelledby','apk-title');
+      sheet.style.cssText = 'width:min(92vw,398px);background:#fff0db;color:#191716;border:3px solid;padding:22px;line-height:1.55;word-break:keep-all';
+      sheet.innerHTML = `<h2 id="apk-title" style="margin:0">Android 앱 설치 (베타)</h2>
+        <p>Android 8 이상 · 인터넷 연결 필요<br>다른 앱 위에 대전 버블을 표시하는 테스트 버전입니다. 실제 기기에서는 아직 검증하지 않았습니다.</p>
+        <p><strong>웹 게스트 계정과 덱은 자동으로 옮겨지지 않습니다.</strong> 기존 브라우저 데이터를 유지해 주세요.</p>
+        <p>휴대폰에서 APK를 열어 설치하세요. 플로팅을 사용할 때만 앱 상단에서 ‘다른 앱 위에 표시’를 허용하세요.</p>
+        <a href="./android/B-CARD-beta.apk" download="B-CARD-beta.apk" style="display:block;background:#191716;color:white;padding:12px;text-align:center;text-decoration:none;font-weight:bold">APK 다운로드</a>
+        <button type="button" style="font:inherit;width:100%;padding:10px;margin-top:10px;cursor:pointer">닫기</button>`;
+      sheet.querySelector('button').onclick = () => sheet.close();
+      document.body.appendChild(sheet);
+    }
+    if (!sheet.open) sheet.showModal();
+  };
   // Keep the Unity bridge usable even before a native install event is available.
   (() => {
     const standalone = matchMedia('(display-mode: standalone)');
@@ -380,9 +399,9 @@
   }
   const build = 'Build';
   const config = {
-    dataUrl: build + '/WebGL.data?v=WebRelease-20261222-043247-629',
-    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261222-043247-629',
-    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261222-043247-629',
+    dataUrl: build + '/WebGL.data?v=WebRelease-20261223-003705-459',
+    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261223-003705-459',
+    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261223-003705-459',
     streamingAssetsUrl: 'StreamingAssets',
     companyName: "DefaultCompany",
     productName: "B-CARD",
@@ -390,7 +409,7 @@
     cacheControl: () => 'no-store'
   };
   const loader = document.createElement('script');
-  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261222-043247-629';
+  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261223-003705-459';
   loader.onerror = () => { failed = true; pending = null; waiting(); status.textContent = '게임 파일을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요.'; };
   loader.onload = () => createUnityInstance(document.querySelector('#unity-canvas'), config, progress => {
     const percent = Math.round(progress * 100);
