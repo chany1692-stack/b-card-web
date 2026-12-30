@@ -234,7 +234,7 @@
   const confirmation = document.querySelector('#confirmation'), passwordConfirm = document.querySelector('#password-confirm');
   const heading = document.querySelector('#entry-heading'), idRules = document.querySelector('#id-rules'), passwordRules = document.querySelector('#password-rules');
   const message = document.querySelector('#message'), progressBar = document.querySelector('.progress');
-  let signingUp = false, pending = null, gameReady = false, failed = false;
+  let signingUp = false, pending = null, gameReady = false, failed = false, resumeAttempted = false;
   function clearPasswords() { password.value = passwordConfirm.value = ''; }
   function startPresence() {
     let endpoint;
@@ -282,10 +282,17 @@
     username.focus();
   });
   window.bcardTryLogin = () => {
-    if (!pending || pending === 'authenticating' || !gameReady || failed || !window.bcardAccountObject) return;
-    const action = pending;
+    if (pending === 'authenticating' || !gameReady || failed || !window.bcardAccountObject) return;
+    if (!pending && resumeAttempted) return;
+    const action = pending || 'resume';
+    resumeAttempted = true;
     pending = 'authenticating';
     const accountObject = window.bcardAccountObject;
+    if (action === 'resume') {
+      waiting();
+      window.bcardUnity.SendMessage(accountObject, 'WebResumeSession');
+      return;
+    }
     if (action === 'guest') {
       clearPasswords();
       message.textContent = '게스트로 입장하고 있습니다…';
@@ -299,7 +306,7 @@
   };
   window.bcardLoginResult = (success, detail) => {
     if (success) { enterGame(); return; }
-    pending = null; waiting(); message.textContent = detail || '입장하지 못했습니다. 다시 시도해 주세요.';
+    pending = null; waiting(); message.textContent = detail || '';
   };
   form.addEventListener('submit', event => {
     event.preventDefault(); if (pending || failed) return;
@@ -399,9 +406,9 @@
   }
   const build = 'Build';
   const config = {
-    dataUrl: build + '/WebGL.data?v=WebRelease-20261230-001625-185',
-    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261230-001625-185',
-    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261230-001625-185',
+    dataUrl: build + '/WebGL.data?v=WebRelease-20261230-153901-367',
+    frameworkUrl: build + '/WebGL.framework.js?v=WebRelease-20261230-153901-367',
+    codeUrl: build + '/WebGL.wasm?v=WebRelease-20261230-153901-367',
     streamingAssetsUrl: 'StreamingAssets',
     companyName: "DefaultCompany",
     productName: "B-CARD",
@@ -409,7 +416,7 @@
     cacheControl: () => 'no-store'
   };
   const loader = document.createElement('script');
-  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261230-001625-185';
+  loader.src = build + '/WebGL.loader.js?v=WebRelease-20261230-153901-367';
   loader.onerror = () => { failed = true; pending = null; waiting(); status.textContent = '게임 파일을 불러오지 못했습니다. 연결을 확인하고 새로고침해 주세요.'; };
   loader.onload = () => createUnityInstance(document.querySelector('#unity-canvas'), config, progress => {
     const percent = Math.round(progress * 100);
