@@ -52,6 +52,7 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
     rooms.delete(room.code);
     clearTimeout(room.timeout);
     room.started = true;
+    room.mode = mode;
     room.members.forEach(({ socket }, player) => {
       socket.bcardMatch(room, player);
       send(socket, { type: 'prepare', player, count: room.members.length, mode, members: room.members.map(m => ({ name: m.profile.name })) });
@@ -271,6 +272,8 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
           return send(room.members[0].socket, { type: msg.type, player: role, data: msg.data });
         if (role === 0 && msg.type === 'start' && !room.begun) {
           room.begun = true;
+          // Only a host that can carry on without a guest asks for it, so older games still end together.
+          room.keep = room.mode === 'free' && msg.keep === true;
           return room.members.slice(1).forEach(member => send(member.socket, { type: 'start', data: msg.data }));
         }
         if (role === 0 && ['view', 'rejected'].includes(msg.type)) {
@@ -299,9 +302,9 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
       const peers = room.members ? room.members.map(member => member.socket) : [room.host, room.guest];
       peers.forEach(peer => { if (peer && peer !== ws) send(peer, msg); });
     };
-    ws.on('away', () => { away = true; tellPeers({ type: 'peer-away', count: Math.ceil(resumeMs / 1000) }); });
+    ws.on('away', () => { away = true; tellPeers({ type: 'peer-away', player: role, count: Math.ceil(resumeMs / 1000) }); });
     ws.on('resume', () => {
-      if (away) { away = false; tellPeers({ type: 'peer-back' }); }
+      if (away) { away = false; tellPeers({ type: 'peer-back', player: role }); }
       if (queued) pairWaiting();
     });
     ws.bcardMatch = (matched, player = 0) => { queued = false; room = matched; role = player; };
@@ -315,12 +318,18 @@ function createRelay({ allowedOrigins = [], requireOrigin = true, roomTtlMs = 10
           room.members = room.members.filter(member => member.socket !== ws);
           room.members.forEach((member, index) => member.socket.bcardMatch(room, index));
           roster(room);
+        } else if (room.keep && role > 0 && !room.ended) {
+          // The seat stays in the list so that the others keep their numbers.
+          room.members[role].socket = null;
+          broadcast(room, { type: 'member-left', player: role });
         } else if (!room.ended) {
           room.ended = true;
           rooms.delete(room.code); clearTimeout(room.timeout);
           room.members.forEach(({ socket }) => {
-            if (socket === ws) return;
-            send(socket, { type: 'closed', code: 'opponent-left', message: '참가자와의 연결이 종료되었습니다.' });
+            if (!socket || socket === ws) return;
+            send(socket, role === 0 && room.begun && room.mode !== 'duel'
+              ? { type: 'closed', code: 'host-left', message: '방장이 나가 대전을 종료합니다' }
+              : { type: 'closed', code: 'opponent-left', message: '참가자와의 연결이 종료되었습니다.' });
             socket.close(1000, 'Party disconnected');
           });
         }
